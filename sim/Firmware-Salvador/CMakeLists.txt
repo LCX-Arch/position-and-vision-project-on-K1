@@ -87,6 +87,9 @@ endif()
 if(SIMULATION_MODE)
     message(STATUS "compiling simulation mode")
     add_compile_definitions(SIMULATION_MODE)
+    if(CAMERA_MODEL STREQUAL "booster_camera")
+        add_compile_definitions(BOOSTER_CAMERA)
+    endif()
 else()
     message(STATUS "compiling real robot mode")
     if(CAMERA_MODEL STREQUAL "zed2")
@@ -109,8 +112,10 @@ if(CAMERA_MODEL STREQUAL "studio_sim")
 endif()
 
 # The original sources use ARM NEON intrinsics in a handful of headers and
-# translation units.  SIMDe provides portable native aliases on x86_64.
-if(SIMULATION_MODE)
+# translation units.  SIMDe provides portable native aliases on x86_64 for the
+# Booster Studio simulation camera build; the k1bc shared-memory simulation and
+# real ARM builds use the native/scalar paths.
+if(SIMULATION_MODE AND CAMERA_MODEL STREQUAL "studio_sim")
   add_compile_definitions(SIMDE_ENABLE_NATIVE_ALIASES)
   include_directories(${CMAKE_PREFIX_PATH}/include)
 endif()
@@ -244,16 +249,9 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 )
 
 if (NOT SIMULATION_MODE)
-  # Link libraries required only on real robot
   target_link_libraries(${PROJECT_NAME} PUBLIC camera)
 else()
-
-  # Link libraries only required in simulation
-  target_link_libraries(${PROJECT_NAME} PRIVATE
-    sim_mock
-  )
-  #install(TARGETS ${PROJECT_NAME} flight_log_writer game_controller sim_mock)
-  
+  target_link_libraries(${PROJECT_NAME} PRIVATE sim_mock)
 endif()
 
 target_compile_features(fw_salvador PUBLIC cxx_std_20)

@@ -52,6 +52,6 @@ private:
     Raster<float> obstacle_probs{size, size, 0};
     void clear();
     Position pos{0, 0, 0};
-    int64_t last_image_time = time_us();
+    int64_t last_image_time = 0;
 };
 }  // namespace htwk

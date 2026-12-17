@@ -13,3 +13,6 @@ team_strategy_debugger/
 # Keep only what's needed for the toolchain build
 !third_party/
 !toolchains/
+
+!third_party/boost_1_89_0.tar.bz2
+!third_party/booster_sdk_75e38b19.tar.gz

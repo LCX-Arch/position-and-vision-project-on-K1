@@ -115,6 +115,14 @@ void log_vision_lines(std::string_view entity_path,
 void log_vision_points(std::string_view entity_path, const std::vector<rerun::Position2D>& points,
                        float radius, const rerun::Color& color,
                        const std::vector<std::string>& labels) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)entity_path;
+    (void)points;
+    (void)radius;
+    (void)color;
+    (void)labels;
+    return;
+#endif
 
     std::vector<rerun::Position2D> scaled_points;
     for (rerun::Position2D point : points) {

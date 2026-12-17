@@ -269,16 +269,22 @@ if [ $DEPLOY_ONLY = false ] ; then
         echo "✅ Tagged image as: $CONTAINER_NAME"
     fi
 
+    OPENCV_DIR_ARG=""
+    if [ "$SIMULATION_MODE" = "ON" ]; then
+        OPENCV_DIR_ARG="-DOpenCV_DIR=/usr/lib/x86_64-linux-gnu/cmake/opencv4"
+    fi
+
     echo "Running the build in $CONTAINER_NAME ..."
-    docker run --rm --network host -v $LOCAL_DIR:$LOCAL_DIR -v $(pwd)/$DEPLOY_PATH:/install $CONTAINER_NAME bash -c "  
+    docker run --rm --network host -v $LOCAL_DIR:$LOCAL_DIR -v $(pwd)/$DEPLOY_PATH:/install $CONTAINER_NAME bash -c "
+        set -e
         cd $LOCAL_DIR &&
         mkdir -p $BUILD_PATH &&
         cd $BUILD_PATH &&
         chown -R root:root ${LOCAL_DIR}/$BUILD_PATH &&
 
         # Native build without cross-compilation
-         cmake --debug-trycompile -DCMAKE_TOOLCHAIN_FILE=$CMAKE_TOOLCHAIN_FILE -DCMAKE_COLOR_MAKEFILE=ON -DSIMULATION_MODE=$SIMULATION_MODE -DCMAKE_INSTALL_PREFIX=/install -DROBOT_MODEL=$ROBOT_MODEL -DROBOT_SUBMODEL=\"$ROBOT_SUBMODEL\" -DCAMERA_MODEL=$CAMERA_MODEL .. &&
-        CLICOLOR_FORCE=1 make -j$(nproc) install &&
+         cmake --debug-trycompile -DCMAKE_TOOLCHAIN_FILE=$CMAKE_TOOLCHAIN_FILE -DCMAKE_COLOR_MAKEFILE=ON -DSIMULATION_MODE=$SIMULATION_MODE -DCMAKE_INSTALL_PREFIX=/install $OPENCV_DIR_ARG -DROBOT_MODEL=$ROBOT_MODEL -DROBOT_SUBMODEL=\"$ROBOT_SUBMODEL\" -DCAMERA_MODEL=$CAMERA_MODEL .. || exit 1
+        CLICOLOR_FORCE=1 make -j$(nproc) install || exit 1
 
         # Copy shared libraries from baked sysroot into deployment (only for real robot builds)
         if [ \"$SIMULATION_MODE\" = \"OFF\" ] && [ -d \"/l4t/targetfs/usr/lib\" ]; then
@@ -291,8 +297,8 @@ if [ $DEPLOY_ONLY = false ] ; then
             shopt -u nullglob
         fi
         # delete Zed2 libs because they dynamically load libsl_ai.so from /usr/lib, so for now we use the ones present on the bot.
-        rm /install/lib/libsl_ai.so
-        rm /install/lib/libsl_zed.so
+        rm -f /install/lib/libsl_ai.so
+        rm -f /install/lib/libsl_zed.so
     "
     check_success "Build process"
 

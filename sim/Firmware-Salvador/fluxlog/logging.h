@@ -3,6 +3,7 @@
 
 #include <cstdint>  // Include standard integer types as a fallback.
 #include <loguru.hpp>
+#include <mutex>
 #include <optional>
 #include <rerun.hpp>
 #include <string>
@@ -20,6 +21,7 @@ extern loguru::NamedVerbosity Verbosity_OFFLINE;
 namespace htwk::logging_utils {
 rerun::RecordingStream& rerun_file_stream();
 rerun::RecordingStream& rerun_online_stream();
+std::mutex& rerun_log_mutex();
 }  // namespace htwk::logging_utils
 
 namespace htwk {
@@ -37,6 +39,12 @@ rerun::Quaternion euler_to_quaternion(float roll, float pitch, float yaw);
 
 template <typename... Ts>
 void log_rerun(std::string_view entity_path, const Ts&... as_components) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)entity_path;
+    (void)sizeof...(Ts);
+    return;
+#endif
+    std::lock_guard<std::mutex> lock(logging_utils::rerun_log_mutex());
     rerun::RecordingStream& online_stream = logging_utils::rerun_online_stream();
     online_stream.log(entity_path, as_components...);
     rerun::RecordingStream& file_stream = logging_utils::rerun_file_stream();
@@ -45,17 +53,35 @@ void log_rerun(std::string_view entity_path, const Ts&... as_components) {
 
 template <typename... Ts>
 void log_rerun_online(std::string_view entity_path, const Ts&... as_components) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)entity_path;
+    (void)sizeof...(Ts);
+    return;
+#endif
+    std::lock_guard<std::mutex> lock(logging_utils::rerun_log_mutex());
     rerun::RecordingStream& online_stream = logging_utils::rerun_online_stream();
     online_stream.log(entity_path, as_components...);
 }
 template <typename... Ts>
 void log_rerun_file(std::string_view entity_path, const Ts&... as_components) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)entity_path;
+    (void)sizeof...(Ts);
+    return;
+#endif
+    std::lock_guard<std::mutex> lock(logging_utils::rerun_log_mutex());
     rerun::RecordingStream& file_stream = logging_utils::rerun_file_stream();
     file_stream.log(entity_path, as_components...);
 }
 
 template <typename... Ts>
 void log_rerun_static(std::string_view entity_path, const Ts&... as_components) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)entity_path;
+    (void)sizeof...(Ts);
+    return;
+#endif
+    std::lock_guard<std::mutex> lock(logging_utils::rerun_log_mutex());
     rerun::RecordingStream& online_stream = logging_utils::rerun_online_stream();
     online_stream.log_static(entity_path, as_components...);
     rerun::RecordingStream& file_stream = logging_utils::rerun_file_stream();
@@ -64,11 +90,23 @@ void log_rerun_static(std::string_view entity_path, const Ts&... as_components) 
 
 template <typename... Ts>
 void log_rerun_static_online(std::string_view entity_path, const Ts&... as_components) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)entity_path;
+    (void)sizeof...(Ts);
+    return;
+#endif
+    std::lock_guard<std::mutex> lock(logging_utils::rerun_log_mutex());
     rerun::RecordingStream& online_stream = logging_utils::rerun_online_stream();
     online_stream.log_static(entity_path, as_components...);
 }
 template <typename... Ts>
 void log_rerun_static_file(std::string_view entity_path, const Ts&... as_components) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)entity_path;
+    (void)sizeof...(Ts);
+    return;
+#endif
+    std::lock_guard<std::mutex> lock(logging_utils::rerun_log_mutex());
     rerun::RecordingStream& file_stream = logging_utils::rerun_file_stream();
     file_stream.log_static(entity_path, as_components...);
 }

@@ -230,6 +230,13 @@ inline point_2d averageVelocity(std::list<htwk::TrackedObject::PositionTime> his
 }
 
 void MTtracker::proceedFrame(const int64_t& camTime) {
+    if (lastCamTime == 0) {
+        lastCamTime = camTime;
+        fallenTime = camTime;
+        startMTT = camTime;
+        last_dt_s = 1.f / imagesPerSecond;
+        return;
+    }
     float raw_dt = (camTime - lastCamTime) / 1000000.f;
     float dt_clamped = std::clamp(raw_dt, 0.f, 1.f);
     last_dt_s = (dt_clamped > 0.f) ? dt_clamped : (1.f / imagesPerSecond);

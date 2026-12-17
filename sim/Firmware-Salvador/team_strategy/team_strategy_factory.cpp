@@ -18,6 +18,10 @@ std::unique_ptr<TeamStrategy> TeamStrategyFactory::create(const std::string& str
         return std::make_unique<StayStrategy>(team_nr, player_idx);
     } else if (strategy_name == "moveball") {
         return std::make_unique<MoveBallStrategy>(team_nr, player_idx);
+#ifdef SIMULATION_MODE
+    } else if (strategy_name == "simtest") {
+        return std::make_unique<TutorialStrategy>(team_nr, player_idx);
+#endif
     }
     throw std::invalid_argument("Unknown teamstrategy of name:" + strategy_name);
 }

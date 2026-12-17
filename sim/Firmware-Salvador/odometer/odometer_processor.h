@@ -42,7 +42,8 @@ private:
     float calculateYawDiff(float current_yaw);
 
     // Process motion command and update pose
-    void processMotionCommand(MotionCommand mc, float yaw_diff, float actual_dt);
+    void processMotionCommand(MotionCommand mc, float yaw_diff, float actual_dt,
+                              int64_t sample_time_us);
 
     // Member variables
     float last_yaw = 0;

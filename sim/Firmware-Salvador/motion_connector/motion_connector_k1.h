@@ -46,6 +46,8 @@ private:
     std::array<float, 23> dof_target = T1Config::Common::default_qpos;
 
     int same_motion_command_count = 0;
+    int64_t last_sim_move_time_us = 0;
+    int64_t last_sim_head_time_us = 0;
     int64_t start_standing_time = 0;
     bool standing = false;
     float plicy_interval = T1Config::Common::dt;

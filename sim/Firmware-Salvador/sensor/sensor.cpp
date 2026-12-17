@@ -92,7 +92,8 @@ void Sensor::odoHandler(const void* msg) {
 
 void Sensor::lowHandler(const void* msg) {
     const auto* low_state_msg = static_cast<const booster_interface::msg::LowState*>(msg);
-    IMUJointState imu_joint_state;
+    IMUJointState imu_joint_state{};
+    imu_joint_state.timestamp_us = time_us();
     imu_joint_state.imu.gyro[0] = low_state_msg->imu_state().gyro()[0];
     imu_joint_state.imu.gyro[1] = low_state_msg->imu_state().gyro()[1];
     imu_joint_state.imu.gyro[2] = low_state_msg->imu_state().gyro()[2];
@@ -108,11 +109,6 @@ void Sensor::lowHandler(const void* msg) {
     // past the message: an out-of-range MotorState::q() segfaulted the firmware.
     const auto& serial = low_state_msg->motor_state_serial();
     const auto& parallel = low_state_msg->motor_state_parallel();
-    static std::atomic<int> logged_sizes{0};
-    if (logged_sizes.exchange(1) == 0) {
-        LOG_F(INFO, "low_state motor arrays: serial=%zu parallel=%zu (joint_cnt=%d)",
-              serial.size(), parallel.size(), joint_cnt);
-    }
     for (int i = 0; i < joint_cnt; ++i) {
         if (i < static_cast<int>(parallel.size())) {
             imu_joint_state.parallel[i].q = parallel[i].q();

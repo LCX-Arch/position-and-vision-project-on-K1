@@ -21,6 +21,7 @@
 #include "localization.h"
 #include "logging.h"
 #include "multi_target_tracker_pub_sub.h"
+#include "motion_pub_sub.h"
 #include "near_obstacle_tracker.h"
 #include "odometer_processor.h"
 #include "parameter_tuner/parameter_tuner.h"
@@ -38,9 +39,7 @@
 #include "walkrelativeorder.h"
 #include "walktopositionorder.h"
 
-#ifndef SIMULATION_MODE
-
-#else
+#ifdef SIMULATION_MODE
 #include "sim_mock.h"
 #endif
 
@@ -69,7 +68,7 @@ void visionLoop(TeamIdx team_id, PlayerIdx player_id, const std::string& strateg
     LOG_F(INFO, "Starting vision loop");
     htwk::HTWKVision vision_htwk;
     ThreadPool thread_pool("MainVision");
-#ifndef STUDIO_SIM_CAMERA
+#if !defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
     htwk::OdometerProcessor odometer_processor;
 #endif
     Localization localization(player_id);
@@ -97,7 +96,9 @@ void visionLoop(TeamIdx team_id, PlayerIdx player_id, const std::string& strateg
     int64_t image_subscriber_time_acc = 0;
     int64_t vision_htwk_time_acc = 0;
     int64_t near_obstacle_tracker_time_acc = 0;
+#ifndef SIMULATION_MODE
     int64_t odometer_processor_time_acc = 0;
+#endif
     int64_t localization_time_acc = 0;
     int64_t ball_tracker_time_acc = 0;
     int64_t team_strategy_time_acc = 0;
@@ -134,7 +135,7 @@ void visionLoop(TeamIdx team_id, PlayerIdx player_id, const std::string& strateg
                 },
                 {vision});
 
-#ifndef STUDIO_SIM_CAMERA
+#if !defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
         auto odometer = scheduler.addTask(
                 [&]() {
                     int64_t start_time = time_us();
@@ -150,7 +151,12 @@ void visionLoop(TeamIdx team_id, PlayerIdx player_id, const std::string& strateg
                     localization.proceed(*img->cam_pose_ptr, img->timestamp_us);
                     localization_time_acc += time_us() - start_time;
                 },
-                {vision});
+#ifdef SIMULATION_MODE
+                {vision}
+#else
+                {vision, odometer}
+#endif
+        );
 
         auto ball_tracker_task = scheduler.addTask(
                 [&]() {
@@ -191,7 +197,35 @@ void visionLoop(TeamIdx team_id, PlayerIdx player_id, const std::string& strateg
         auto agent_runner_task = scheduler.addTask(
                 [&]() {
                     int64_t start_time = time_us();
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+                    if (strategy_name == "simtest") {
+                        static const int64_t simtest_start = time_us();
+                        const float t = (time_us() - simtest_start) / 1e6f;
+                        auto walk = [](float dx, float dy, float da) {
+                            return MotionCommand::Walk({.dx = dx, .dy = dy, .da = da},
+                                                       HeadFocus::NOTHING);
+                        };
+                        MotionCommand cmd = walk(0, 0, 0);
+                        if (t >= 2.0f && t < 4.0f) {
+                            cmd = walk(0, 0, 0.55f);
+                        } else if (t >= 5.5f && t < 7.5f) {
+                            cmd = walk(0.45f, 0, 0);
+                        } else if (t >= 9.0f && t < 11.0f) {
+                            cmd = walk(0, 0, -1.0f);
+                        } else if (t >= 12.5f && t < 14.5f) {
+                            cmd = walk(0.45f, 0, 0);
+                        } else if (t >= 16.0f && t < 18.0f) {
+                            cmd = walk(0, 0, -0.5f);
+                        } else if (t >= 19.5f && t < 21.5f) {
+                            cmd = walk(0.35f, 0, 0);
+                        }
+                        motion_command_channel.publish(cmd);
+                    } else {
+                        agent_runner.proceed();
+                    }
+#else
                     agent_runner.proceed();
+#endif
                     agent_runner_time_acc += time_us() - start_time;
                 },
                 {team_strategy_task});
@@ -262,6 +296,22 @@ void visionLoop(TeamIdx team_id, PlayerIdx player_id, const std::string& strateg
     }
     LOG_F(INFO, "Vision loop ended");
 }
+
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+void odometerLoop() {
+    htwk::OdometerProcessor odometer_processor;
+    int64_t next = time_us();
+    while (running) {
+        odometer_processor.proceed();
+        next += 5_ms;
+        while (next < time_us()) {
+            next += 5_ms;
+        }
+        std::this_thread::sleep_until(
+                std::chrono::system_clock::time_point(std::chrono::microseconds(next)));
+    }
+}
+#endif
 
 void motionLoop(PlayerIdx player_id) {
     LOG_F(INFO, "Starting motion loop");
@@ -395,14 +445,36 @@ int main(int argc, char** argv) {
     LOG_F(INFO, "Rerun IP: %s", rerun_ip.c_str());
 
     // change this in salvador
-#ifdef SIMULATION_MODE
+#ifdef STUDIO_SIM_CAMERA
     // Booster Studio's football_pitch_K1 is the 14x9 m adult-size field, which
     // matches getSoccerFieldAdultSize() (docs/07 section 2).
     SoccerFieldInstance soccerfield = SoccerFieldInstance(getSoccerFieldAdultSize(), 0);
 #else
-    SoccerFieldInstance soccerfield = SoccerFieldInstance(getSoccerFieldAbuDhabi(), 0);
+    SoccerFieldInstance soccerfield = SoccerFieldInstance(getSoccerFieldSmallMiddleThird(), 0);
 #endif
     SoccerField::set_instance(soccerfield);
+
+    LOG_F(INFO,
+      "Small field: L=%.3f W=%.3f circle=%.3f border=%.3f",
+      SoccerField::length(),
+      SoccerField::width(),
+      SoccerField::circleDiameter(),
+      SoccerField::getParameter().fieldBorder);
+
+    LOG_F(INFO,
+      "Small field: ownGoal=(%.3f,%.3f) penalty0=(%.3f,%.3f)",
+      SoccerField::ownGoal().x,
+      SoccerField::ownGoal().y,
+      SoccerField::penaltySpots()[0].x,
+      SoccerField::penaltySpots()[0].y);
+
+    LOG_F(INFO,
+      "Small field model: lines=%zu L=%zu T=%zu X=%zu",
+      SoccerField::getFieldLines().size(),
+      SoccerField::get_L().size(),
+      SoccerField::get_T().size(),
+      SoccerField::get_X().size());
+
     htwk::log_soccer_field();
 
 #ifdef ROBOT_MODEL_K1
@@ -425,9 +497,8 @@ int main(int argc, char** argv) {
     }
     std::unique_ptr<htwk::Camera> camera = htwk::choose_camera();
     camera->start();
-
     htwk::Sensor sensor;
-#else
+#elif defined(STUDIO_SIM_CAMERA)
     // Simulation: AlwaysPlayGC reports Play, the Studio simulation camera reads
     // frames from the shared-memory bridge, Sensor subscribes to the SDK topics
     // that booster-physics publishes, and SimMock switches to walking.
@@ -443,16 +514,37 @@ int main(int argc, char** argv) {
         return 1;
     }
     camera->start();
+#else
+    // k1bc shared-memory simulation bridge: GC state comes from AlwaysPlayGC,
+    // and SimMock feeds IMU/joint state from /htwk_sensor_shm.
+    std::unique_ptr<GCInterface> gc_interface =
+            std::make_unique<AlwaysPlayGC>(team_id, player_id);
+    std::unique_ptr<htwk::Camera> camera = htwk::choose_camera();
+    camera->start();
+#endif
 
+#ifdef SIMULATION_MODE
     SimMock sim_mock;
     sim_mock.start();
 #endif
 
     TeamComNetwork team_com_network(team_id);
 
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    std::thread odometer_thread = named_thread("odometer", odometerLoop);
+#endif
     std::thread vision_thread =
             named_thread("vision", visionLoop, team_id, player_id, strategy_name);
-    std::thread motion_thread = named_thread("motion", motionLoop, player_id);
+    std::thread motion_thread;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    if (strategy_name == "stay") {
+        LOG_F(INFO, "Simulation motion output disabled for stay strategy");
+    } else {
+        motion_thread = named_thread("motion", motionLoop, player_id);
+    }
+#else
+    motion_thread = named_thread("motion", motionLoop, player_id);
+#endif
 
     // Wait for Ctrl+C
     while (running) {
@@ -466,16 +558,26 @@ int main(int argc, char** argv) {
         camera->stop();
     }
 
+#ifdef SIMULATION_MODE
+    sim_mock.stop();
+#endif
+
     // The vision loop blocks in image_subscriber.next(); with the camera stopped
     // nothing would ever wake it and join() would hang (part of the original
     // shutdown bug).  Publish an empty sentinel: the loop checks `running`
     // right after next() and breaks.
     images.publish(std::make_shared<Image>());
 
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    odometer_thread.join();
+    LOG_F(INFO, "Odometer thread joined");
+#endif
     vision_thread.join();
     LOG_F(INFO, "Vision thread joined");
-    motion_thread.join();
-    LOG_F(INFO, "Motion thread joined");
+    if (motion_thread.joinable()) {
+        motion_thread.join();
+        LOG_F(INFO, "Motion thread joined");
+    }
     LOG_F(INFO, "All threads joined");
     return 0;
 }

@@ -44,6 +44,10 @@ public:
         return it->second;
     }
 
+    std::optional<Value> nearest(const Key& key) {
+        return get_nearest(key);
+    }
+
     bool contains(const Key& key) {
         std::unique_lock<std::mutex> lock(mtx);
         return data.find(key) != data.end();

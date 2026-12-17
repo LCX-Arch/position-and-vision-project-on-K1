@@ -47,7 +47,11 @@ constexpr point_3d cam_neck{0.0613f, 0.0f, 0.108f};
 constexpr float upper_cam_pitch = 0.244f;
 
 // Relative position of upper cam to the neck joint
+#ifdef SIMULATION_MODE
+constexpr point_3d cam_neck{.05f, 0.f, .09f};
+#else
 constexpr point_3d cam_neck{.05f, -0.035f, .09f};
 #endif
 
+#endif
 #endif

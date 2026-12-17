@@ -4,10 +4,10 @@
 
 namespace booster_camera {
 
-const char* const RGB_SHM_NAME = "/Booster_Camera_rgb_shm";
-const char* const DEPTH_SHM_NAME = "/Booster_Camera_depth_shm";
-const char* const RGB_SEM_NAME = "/Booster_Camera_rgb_sem";
-const char* const DEPTH_SEM_NAME = "/Booster_Camera_depth_sem";
+const char* const RGB_SHM_NAME = "/booster_camera_rgb_shm";
+const char* const DEPTH_SHM_NAME = "/booster_camera_depth_shm";
+const char* const RGB_SEM_NAME = "/booster_camera_rgb_sem";
+const char* const DEPTH_SEM_NAME = "/booster_camera_depth_sem";
 
 struct ShmHeader {
     uint64_t timestamp_sec;

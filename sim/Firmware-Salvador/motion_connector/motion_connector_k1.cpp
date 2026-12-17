@@ -3,9 +3,14 @@
 #include "gc_pub_sub.h"
 #include "gc_state.h"
 #include "logging.h"
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+#include "sim_motion_client.h"
+#endif
 
 MotionConnector::MotionConnector(PlayerIdx idx) : idx(idx) {
+#if !defined(SIMULATION_MODE) || defined(STUDIO_SIM_CAMERA)
     client.Init();
+#endif
 
     low_sdk_publisher.reset(
             new booster::robot::ChannelPublisher<booster_interface::msg::LowCmd>(kTopicLowSDK));
@@ -22,7 +27,11 @@ MotionConnector::MotionConnector(PlayerIdx idx) : idx(idx) {
 
 MotionConnector::~MotionConnector() {
     LOG_F(INFO, "Changing mode to kPrepare (destructor)");
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    SimMotionClient::change_mode(1);
+#else
     client.ChangeMode(booster::robot::RobotMode::kPrepare);
+#endif
 }
 
 void MotionConnector::send_low_level_motion(const MotionCommand& motion_command,
@@ -74,9 +83,18 @@ void MotionConnector::send_low_level_motion(const MotionCommand& motion_command,
 
 void MotionConnector::send_high_level_motion(const MotionCommand::WalkRequest& walk_request,
                                              const YawPitch& head_angles) {
+    const int64_t now_us = time_us();
     if (last_head_angles.pitch != head_angles.pitch || last_head_angles.yaw != head_angles.yaw) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        if (now_us - last_sim_head_time_us >= 33'000) {
+            SimMotionClient::rotate_head(head_angles.pitch, head_angles.yaw);
+            last_sim_head_time_us = now_us;
+            last_head_angles = head_angles;
+        }
+#else
         client.RotateHead(head_angles.pitch, head_angles.yaw);
         last_head_angles = head_angles;
+#endif
     }
     if (last_walk_request.dx == walk_request.dx && last_walk_request.dx == walk_request.dy &&
         last_walk_request.dx == walk_request.da) {
@@ -86,7 +104,22 @@ void MotionConnector::send_high_level_motion(const MotionCommand::WalkRequest& w
     }
 
     if (same_motion_command_count < 10) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        constexpr float sim_linear_scale = 0.6f;
+        constexpr float sim_yaw_scale = 0.22f;
+        const bool command_changed =
+                last_walk_request.dx != walk_request.dx ||
+                last_walk_request.dy != walk_request.dy ||
+                last_walk_request.da != walk_request.da;
+        if (command_changed || now_us - last_sim_move_time_us >= 33'000) {
+            SimMotionClient::move(walk_request.dx * sim_linear_scale,
+                                  walk_request.dy * sim_linear_scale,
+                                  walk_request.da * sim_yaw_scale);
+            last_sim_move_time_us = now_us;
+        }
+#else
         client.Move(walk_request.dx, walk_request.dy, walk_request.da);
+#endif
     }
     last_walk_request = walk_request;
 }
@@ -98,17 +131,29 @@ void MotionConnector::handle_fallen_robot() {
         if (current_mode != booster::robot::RobotMode::kDamping) {
             LOG_F(INFO, "Robot is still falling");
             LOG_F(INFO, "Changing mode to kDamping");
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+            SimMotionClient::change_mode(0);
+#else
             client.ChangeMode(booster::robot::RobotMode::kDamping);
+#endif
             current_mode = booster::robot::RobotMode::kDamping;
         }
         return;
     }
     LOG_F(INFO, "Robot is fallen");
     LOG_F(INFO, "Changing mode to kPrepare");
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    SimMotionClient::change_mode(1);
+#else
     client.ChangeMode(booster::robot::RobotMode::kPrepare);
+#endif
     current_mode = booster::robot::RobotMode::kPrepare;
     std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    SimMotionClient::get_up();
+#else
     client.GetUp();
+#endif
     LOG_F(INFO, "Requested GetUp");
 }
 
@@ -159,21 +204,33 @@ void MotionConnector::proceed() {
         send_low_level_motion(motion_command, head_angles);
     } else if (motion_command.type == MotionCommand::Type::WALK) {
         if (current_mode != booster::robot::RobotMode::kWalking) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+            SimMotionClient::change_mode(2);
+#else
             if (!gc_state.is_fake_gc) {
                 // client.ChangeMode(booster::robot::RobotMode::kWalking);
                 current_mode = booster::robot::RobotMode::kWalking;
             }
+#endif
             LOG_F(INFO, "Changing mode to kWalking (WALK)");
             current_mode = booster::robot::RobotMode::kWalking;
         }
         send_high_level_motion(motion_command.walk_request, head_angles);
     } else if (motion_command.type == MotionCommand::Type::STAND ||
                motion_command.type == MotionCommand::Type::NOTHING) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        if (current_mode != booster::robot::RobotMode::kWalking) {
+            LOG_F(INFO, "Changing mode to kWalking (STAND/NOTHING)");
+            SimMotionClient::change_mode(2);
+            current_mode = booster::robot::RobotMode::kWalking;
+        }
+#else
         if (current_mode != booster::robot::RobotMode::kWalking && !gc_state.is_fake_gc) {
             LOG_F(INFO, "Changing mode to kWalking (STAND/NOTHING)");
             client.ChangeMode(booster::robot::RobotMode::kWalking);
             current_mode = booster::robot::RobotMode::kWalking;
         }
+#endif
         send_high_level_motion({0.f, 0.f, 0.f}, head_angles);
     }
 }

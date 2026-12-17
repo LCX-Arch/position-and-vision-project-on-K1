@@ -9,7 +9,7 @@
 // CMake simulation profile).
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
-#else
+#elif defined(SIMDE_ENABLE_NATIVE_ALIASES)
 #include <simde/arm/neon.h>
 #endif
 
@@ -74,6 +74,24 @@ struct Image {
 	// slightly modified version of https://github.com/yszheda/rgb2yuv-neon/blob/master/yuv444.cpp ; bugfix and bgr match
 	static inline void BGR2YUV444(unsigned char * __restrict__ yuv, unsigned char * __restrict__ bgr, const int pixel_num, const int bgrChannelNum)
      {
+        #if !defined(__aarch64__) && !defined(__ARM_NEON) && !defined(SIMDE_ENABLE_NATIVE_ALIASES)
+                auto to_u8 = [](int value) {
+                    return static_cast<unsigned char>(value < 0 ? 0 : (value > 255 ? 255 : value));
+                };
+
+                for (int i = 0; i < pixel_num; ++i) {
+                    const int b = bgr[i * bgrChannelNum];
+                    const int g = bgr[i * bgrChannelNum + 1];
+                    const int r = bgr[i * bgrChannelNum + 2];
+
+                    yuv[i * 3] = to_u8((77 * r + 150 * g + 29 * b + 128) >> 8);
+                    yuv[i * 3 + 1] =
+                            to_u8(((-43 * r - 85 * g + 128 * b + 128) >> 8) + 128);
+                    yuv[i * 3 + 2] =
+                            to_u8(((128 * r - 107 * g - 21 * b + 128) >> 8) + 128);
+                }
+        #else
+
             const uint8x8_t u8_zero = vdup_n_u8(0);
             const uint16x8_t u16_rounding = vdupq_n_u16(128);
             const int16x8_t s16_rounding = vdupq_n_s16(128);
@@ -208,5 +226,7 @@ struct Image {
                 yuv[i * 3 + 1] = (uint8_t) (u_tmp + 128);
                 yuv[i * 3 + 2] = (uint8_t) (v_tmp + 128);
             }
+#endif
         }
+
 };

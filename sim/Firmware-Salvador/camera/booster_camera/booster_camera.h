@@ -43,6 +43,7 @@ private:
     std::unique_ptr<ShmReader> rgb_reader;
     std::unique_ptr<ShmReader> depth_reader;
     uint64_t frame_counter = 0;
+    uint64_t last_published_rgb_timestamp_ns = 0;
 
     std::thread rgb_thread;
     std::thread depth_thread;

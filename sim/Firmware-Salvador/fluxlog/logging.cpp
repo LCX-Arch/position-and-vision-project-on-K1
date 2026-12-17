@@ -81,6 +81,11 @@ std::string& logging_path() {
     return logging_path_;
 }
 
+std::mutex& rerun_log_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
 rerun::RecordingStream& init_online_stream() {
     static rerun::RecordingStream rerun_online_stream_("fw_salvador_online");
     std::string path = logging_path() + "/online_stream.rrd";
@@ -139,6 +144,10 @@ std::map<std::string, int>& get_dropped_messages_verbosity5() {
 }
 
 void loguru_to_rerun(void*, const loguru::Message& message) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)message;
+    return;
+#endif
     bool should_log_online = true;
     bool should_log_file = true;
     rerun::TextLogLevel level;
@@ -419,6 +428,10 @@ void log_order(const Order& order, std::string info, std::string file, int line)
 }
 
 void log_time(uint64_t frame_number) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)frame_number;
+    return;
+#endif
     rerun::RecordingStream& online_stream = logging_utils::rerun_online_stream();
     rerun::RecordingStream& file_stream = logging_utils::rerun_file_stream();
     online_stream.set_time_sequence("frame_number", frame_number);
@@ -427,6 +440,14 @@ void log_time(uint64_t frame_number) {
 
 void log_robot_position(std::string entity_path, const htwk::Position& position, float head_yaw,
                         const rerun::Color& color, std::string info) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    (void)entity_path;
+    (void)position;
+    (void)head_yaw;
+    (void)color;
+    (void)info;
+    return;
+#endif
     const float posRadius = 5.0f;
 
     Position p_visualize = position;

@@ -80,6 +80,7 @@ enum class JointIndex {
 };
 
 struct IMUJointState {
+    int64_t timestamp_us = 0;
     IMU_new imu;
 #ifdef ROBOT_MODEL_K1
     MotorState parallel[22];

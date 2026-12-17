@@ -34,6 +34,14 @@ list(GET _foonathan_archives 0 _foonathan_archive)
 add_library(foonathan_memory STATIC IMPORTED)
 set_target_properties(foonathan_memory PROPERTIES IMPORTED_LOCATION ${_foonathan_archive})
 
+if(SIMULATION_MODE AND NOT CAMERA_MODEL STREQUAL "studio_sim")
+  target_link_libraries(booster_robotics_sdk INTERFACE
+    fastcdr
+    fastrtps
+    foonathan_memory
+  )
+endif()
+
 message(STATUS "Booster-SDK is ${BOOSTER_SDK_DIR}/lib/libbooster_robotics_sdk.a")
 message(STATUS "foonathan memory: ${_foonathan_archive}")
 

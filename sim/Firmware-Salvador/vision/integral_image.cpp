@@ -4,7 +4,7 @@
 #include <iostream>
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>  // ARM NEON intrinsics
-#else
+#elif defined(SIMDE_ENABLE_NATIVE_ALIASES)
 #include <simde/arm/neon.h>  // portable NEON via SIMDe (x86 simulation)
 #endif
 
@@ -31,6 +31,15 @@ void IntegralImage::proceed(uint8_t *img) const {
         integralImg[x] = integralImg[x-1] + (getValue(img, x*INTEGRAL_SCALE, 0));
     }
 
+#if !defined(__aarch64__) && !defined(__ARM_NEON) && !defined(SIMDE_ENABLE_NATIVE_ALIASES)
+    for (int y = 1; y < iHeight; ++y) {
+        int sum = 0;
+        for (int x = 0; x < iWidth; ++x) {
+            sum += getValue(img, x * INTEGRAL_SCALE, y * INTEGRAL_SCALE);
+            integralImg[x + y * iWidth] = integralImg[x + (y - 1) * iWidth] + sum;
+        }
+    }
+#else
     if (INTEGRAL_SCALE == 2) {
         const int factor = 4;
         
@@ -181,6 +190,7 @@ void IntegralImage::proceed(uint8_t *img) const {
             }
         }
     }
+#endif
 }
 
 }//namespace htwk

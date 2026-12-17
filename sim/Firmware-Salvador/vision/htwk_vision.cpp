@@ -1,5 +1,7 @@
 #include "htwk_vision.h"
 
+#include <string>
+
 #include <cam_pose.h>
 #include <fluxlog_vision.h>
 #include <logging.h>
@@ -19,6 +21,13 @@
 #include "point_2d.h"
 #include "robot_time.h"
 namespace htwk {
+
+point_2d detectionCenter(const cv::Rect& bbox, const cv::Point2f& center) {
+    if (center.x >= 0.f && center.y >= 0.f) {
+        return {center.x, center.y};
+    }
+    return {bbox.x + bbox.width * 0.5f, bbox.y + bbox.height * 0.5f};
+}
 
 // Add profiler variables
 static int vision_loop_count = 0;
@@ -57,18 +66,14 @@ HTWKVision::~HTWKVision() {
 }
 
 void HTWKVision::publish_booster_vision_to_pubsub(const Image& img) {
-
     // ball
     std::vector<htwk::ObjectHypothesis> ball_hypotheses;
     for (booster_vision::DetectionRes& ball : booster_yolo_results.ball) {
+        const point_2d center = detectionCenter(ball.bbox, ball.center);
         float size =
                 std::max(static_cast<float>(ball.bbox.width), static_cast<float>(ball.bbox.height));
         htwk::ObjectHypothesis ball_hypothesis =
-                htwk::ObjectHypothesis(point_2d(static_cast<float>(ball.bbox.x) +
-                                                        (static_cast<float>(ball.bbox.width) / 2),
-                                                static_cast<float>(ball.bbox.y) +
-                                                        (static_cast<float>(ball.bbox.height) / 2)),
-                                       size / 4, ball.confidence);
+                htwk::ObjectHypothesis(center, size / 4, ball.confidence);
         ball_hypothesis.prob = ball.confidence;
         ball_hypothesis.type = htwk::ObjectType::BALL;
         ball_hypotheses.push_back(ball_hypothesis);
@@ -199,6 +204,25 @@ void HTWKVision::proceed(const std::shared_ptr<Image> img) {
     auto plane = scheduler.addTask(
             [&]() {
                 int64_t plane_start_time = time_us();
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+                img->cam_pose_ptr->plane =
+                        estimate_plane_ransac(img->data_depth_m.data(), img->WIDTH, img->HEIGHT,
+                                              img->fx, img->fy, img->cx, img->cy);
+                float a = img->cam_pose_ptr->plane[0];
+                float b = img->cam_pose_ptr->plane[1];
+                float c = img->cam_pose_ptr->plane[2];
+                float d = img->cam_pose_ptr->plane[3];
+
+                float distance = std::abs(d) / std::sqrt(a * a + b * b + c * c);
+                float cam_height = img->cam_pose_ptr->get_translation().z;
+                const bool accepted = distance >= cam_height - 0.10 && distance <= cam_height + 0.10;
+                if (!accepted) {
+                    img->cam_pose_ptr->plane = {};
+                } else {
+                    img->cam_pose_ptr->rotation =
+                            CamUtils::planeToHorizontalRotation(img->cam_pose_ptr->plane);
+                }
+#else
                 static std::vector<float> last_good_plane;
                 static int64_t last_good_plane_time = 0;
                 static float last_good_head_pitch = 0.0f;
@@ -300,6 +324,7 @@ void HTWKVision::proceed(const std::shared_ptr<Image> img) {
                           "plane src=%s a=%.3f b=%.3f c=%.3f dist=%.3f cam_h=%.3f inliers=%d ok=%d",
                           plane_src, a, b, c, distance, cam_height, inliers, (int)plane_ok);
                 }
+#endif
 
                 plane_time_acc += time_us() - plane_start_time;
             },
@@ -405,6 +430,9 @@ void HTWKVision::proceed(const std::shared_ptr<Image> img) {
 };
 
 void HTWKVision::log() {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    return;
+#endif
     // fw sydney stuff
     //  log lines
     std::vector<rerun::LineStrip2D> linesList;

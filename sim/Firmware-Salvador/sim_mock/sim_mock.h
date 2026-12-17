@@ -1,15 +1,35 @@
 #pragma once
 
+#include <semaphore.h>
+#include <sys/mman.h>
+
+#include <atomic>
+#include <thread>
+
 /**
  * Simulation entry point.
  *
- * In simulation mode the firmware has no real game controller handshake and no
- * robot that is already walking: AlwaysPlayGC reports Play, and the virtual K1
- * starts in kPrepare.  SimMock waits until rt/low_state is flowing and then
- * asks booster-motion (running with -mode sim in the Studio container) to
- * switch to walking, which is what the competition agents expect.
+ * Supports two simulation backends:
+ *  - Booster Studio SDK path: waits for rt/low_state and switches the virtual
+ *    robot to walking mode via the locomotion client.
+ *  - Shared-memory sensor path: consumes SensorFrame data produced by the
+ *    studio_camera_shm_publisher bridge and publishes IMU/joint state.
  */
 class SimMock {
 public:
+    SimMock() = default;
+    ~SimMock();
+
     void start();
+    void stop();
+
+private:
+    void run();
+
+    std::atomic<bool> running{false};
+    std::thread worker;
+    int fd = -1;
+    void* ptr = MAP_FAILED;
+    sem_t* sem = SEM_FAILED;
+    float last_odo_yaw = 0.0f;
 };

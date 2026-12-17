@@ -19,3 +19,5 @@ SoccerFieldInstance::Parameter getSoccerFieldAbuDhabi();
 
 SoccerFieldInstance::Parameter getSoccerFieldNaoSpl();
 SoccerFieldInstance::Parameter getSoccerFieldIFA();
+
+SoccerFieldInstance::Parameter getSoccerFieldSmallMiddleThird();

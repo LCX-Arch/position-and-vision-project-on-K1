@@ -147,3 +147,24 @@ SoccerFieldInstance::Parameter getSoccerFieldIFA() {
             .lineWidth = 0.05f,
             .hasGoalBox = true};
 };
+
+SoccerFieldInstance::Parameter getSoccerFieldSmallMiddleThird() {
+    constexpr float s = 1.f / 3.f;
+
+    return {
+        .fieldLength = 9.f * s,
+        .fieldWidth = 6.f * s,
+        .fieldBorder = 1.f * s,
+        .circleDiameter = 1.5f * s,
+        .goalPostDistance = 1.9f * s,
+        .goalDepth = 1.f * s,
+        .penaltySpot2Goal = 1.5f * s,
+        .penaltyAreaWidth = 2.f * s,
+        .penaltyAreaHeight = 4.f * s,
+        .goalBoxWidth = 1.f * s,
+        .goalBoxHeight = 3.f * s,
+        .lineWidth = 0.05f * s,
+        .hasGoalBox = true,
+        .hasCornerCircles = false
+    };
+}

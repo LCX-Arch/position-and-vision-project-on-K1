@@ -107,6 +107,12 @@ void visualize(const vector<Hypothesis>& hypotheses, float head_yaw) {
 }
 
 bool in_own_half(const Hypothesis& hyp1) {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    static Position ownSide(-1, 0, 0);
+    static Position oppSide(1, 0, 0);
+    return (hyp1.p.point() - ownSide.point()).norm() <
+           (hyp1.p.point() - oppSide.point()).norm();
+#else
     static const int own_half_sign = []() {
         const char* v = std::getenv("HYWK_OWN_HALF");
         return (v && std::atoi(v) > 0) ? 1 : -1;
@@ -114,7 +120,22 @@ bool in_own_half(const Hypothesis& hyp1) {
     static const Position ownSide(own_half_sign * 1.f, 0.f, own_half_sign < 0 ? 0.f : M_PIf);
     static const Position oppSide(-own_half_sign * 1.f, 0.f, own_half_sign < 0 ? M_PIf : 0.f);
     return (hyp1.p - ownSide).weightedNorm(0.25f) < (hyp1.p - oppSide).weightedNorm(0.25f);
+#endif
 }
+
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+bool inside_field(const Position& p, float margin) {
+    return std::abs(p.x) <= SoccerField::fieldLength() * 0.5f + margin &&
+           std::abs(p.y) <= SoccerField::fieldWidth() * 0.5f + margin;
+}
+
+void clamp_to_field(Position& p, float margin) {
+    const float max_x = SoccerField::fieldLength() * 0.5f + margin;
+    const float max_y = SoccerField::fieldWidth() * 0.5f + margin;
+    p.x = std::clamp(p.x, -max_x, max_x);
+    p.y = std::clamp(p.y, -max_y, max_y);
+}
+#endif
 
 }  // namespace
 
@@ -305,6 +326,9 @@ void Localization::proceed(CamPose& cam_pose, int64_t timestamp_us) {
     hypotheses.insert(hypotheses.end(), hypotheses_point_features.begin(),
                       hypotheses_point_features.end());
     hypotheses = merge(hypotheses);
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    erase_if(hypotheses, [](const Hypothesis& h) { return !inside_field(h.p, 0.15f); });
+#endif
 
     // Debug helper for the simulation (docs/07 P6): what the localizer sees.
     static const bool debug_loc = getenv("HYWK_DEBUG_LOC") != nullptr;
@@ -316,11 +340,34 @@ void Localization::proceed(CamPose& cam_pose, int64_t timestamp_us) {
     }
 
     std::lock_guard<std::mutex> lock(mutex);
-    Position odo = htwk::deltaOdoRelative(last_image_time, timestamp_us);
+    auto publish_position = [&](const Position& base, float qual) {
+        Position out = base;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        const int64_t out_time = time_us();
+        if (out_time > timestamp_us) {
+            out.add_relative(htwk::deltaOdoRelative(timestamp_us, out_time));
+        }
+        clamp_to_field(out, 0.30f);
+#endif
+        loc_position_channel.publish(LocPosition{.position = out, .quality = qual});
+    };
+    const int64_t prev_image_time = last_image_time;
+    Position odo;
+    if (prev_image_time > 0) {
+        odo = htwk::deltaOdoRelative(prev_image_time, timestamp_us);
+    }
     last_image_time = timestamp_us;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    const float frame_dt_s =
+            prev_image_time > 0 ? std::clamp((timestamp_us - prev_image_time) / 1e6f, 0.f, 0.5f)
+                                : 0.05f;
+#endif
 
     if (initialized) {
         position.add_relative(odo);
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        clamp_to_field(position, 0.30f);
+#endif
         if (projected_points.empty() && projected_lines.empty()) {
             if (++zero_feature_streak >= 8) {
                 had_reset_blackout = true;
@@ -343,6 +390,57 @@ void Localization::proceed(CamPose& cam_pose, int64_t timestamp_us) {
     good_projection = false;  // cam_pose.cam_id == CamID::LOWER;
     if (!initialized) {
         std::optional<Hypothesis> hyp_for_init;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        int best_score = -1;
+        for (const Hypothesis& hyp : hypotheses) {
+            if (!in_own_half(hyp)) {
+                continue;
+            }
+            const bool good =
+                    hyp.point_feature_ids.size() >= 2 || hyp.point_feature_ids.count(0) > 0 ||
+                    (hyp.point_feature_ids.size() == 1 && hyp.line_ids.size() >= 3) ||
+                    hyp.line_ids.size() >= 4;
+            if (!good) {
+                continue;
+            }
+            const int score = static_cast<int>(hyp.point_feature_ids.size()) * 3 +
+                              static_cast<int>(hyp.line_ids.size()) +
+                              (hyp.trust == Hypothesis::Trust::HIGH ? 2 : 0);
+            if (score > best_score) {
+                best_score = score;
+                hyp_for_init = hyp;
+            }
+        }
+        if (hyp_for_init) {
+            if (has_init_candidate &&
+                (hyp_for_init->p.point() - init_hyp_candidate.p.point()).norm() < 0.30f &&
+                std::abs(normalizeRotation(hyp_for_init->p.a - init_hyp_candidate.p.a)) < 0.30f &&
+                timestamp_us - last_init_candidate_time < 1'000'000) {
+                init_candidate_count++;
+            } else {
+                init_candidate_count = 1;
+            }
+            init_hyp_candidate = *hyp_for_init;
+            has_init_candidate = true;
+            last_init_candidate_time = timestamp_us;
+            if (init_candidate_count >= 3) {
+                position = init_hyp_candidate.p;
+                clamp_to_field(position, 0.30f);
+                loc_quality = 0.7f;
+                initialized = true;
+                good_projection = true;
+                LOG_F(INFO,
+                      "Localization initialized: x=%.3f y=%.3f yaw=%.3f quality=%.2f features=%d",
+                      position.x, position.y, position.a, loc_quality,
+                      init_hyp_candidate.numFeatures());
+                init_candidate_count = 0;
+                has_init_candidate = false;
+            }
+        } else {
+            init_candidate_count = 0;
+            has_init_candidate = false;
+        }
+#else
         for (const Hypothesis& hyp : hypotheses) {
             if (hyp.point_feature_ids.count(0) > 0 && in_own_half(hyp) && hyp.numFeatures() >= 3) {
                 hyp_for_init = hyp;
@@ -401,9 +499,10 @@ void Localization::proceed(CamPose& cam_pose, int64_t timestamp_us) {
         } else {
             init_streak = 0;
         }
+#endif
         visualize(hypotheses, cam_pose.head_angles.yaw);
         // Visualizer::instance().commit(vis);
-        loc_position_channel.publish(LocPosition{.position = position, .quality = loc_quality});
+        publish_position(position, loc_quality);
         return;
     }
     bool matched = false;
@@ -419,6 +518,16 @@ void Localization::proceed(CamPose& cam_pose, int64_t timestamp_us) {
                 return loc_quality > 0 && (position - h.p).weightedNorm(2) > 3.f;
         }
 #else
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        if (loc_quality > 0) {
+            if ((h.p.point() - position.point()).norm() > 0.35f) {
+                return true;
+            }
+            if (std::abs(normalizeRotation(h.p.a - position.a)) > 0.8f) {
+                return true;
+            }
+        }
+#endif
         switch (h.trust) {
             case Hypothesis::Trust::HIGH:
                 return false;
@@ -560,6 +669,9 @@ void Localization::proceed(CamPose& cam_pose, int64_t timestamp_us) {
             }
         }
     }
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    clamp_to_field(position, 0.30f);
+#endif
     visualize(hypotheses, cam_pose.head_angles.yaw);
     visualize(position, cam_pose.head_angles.yaw, rerun::Color(255, 0, 0, 255),
               "soccerfield/robot_own/", loc_quality);
@@ -569,11 +681,15 @@ void Localization::proceed(CamPose& cam_pose, int64_t timestamp_us) {
         lost_frames = 0;
         reloc_streak = 0;
     } else {
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        loc_quality *= std::exp(-frame_dt_s * 1.0f);
+#else
         loc_quality *= limit01(0.999f - odo.weightedNorm(0.125f) / 128.f);
+#endif
         lost_frames++;
     }
 
-    loc_position_channel.publish(LocPosition{.position = position, .quality = loc_quality});
+    publish_position(position, loc_quality);
 }
 
 std::vector<Hypothesis> Localization::merge(const std::vector<Hypothesis>& hyps) {

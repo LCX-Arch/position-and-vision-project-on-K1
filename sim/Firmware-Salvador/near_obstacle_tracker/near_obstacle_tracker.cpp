@@ -64,6 +64,10 @@ void NearObstacleTracker::prepareUpdate(int64_t img_time, bool ready_for_action)
         last_image_time = img_time;
         return;
     }
+    if (last_image_time == 0) {
+        last_image_time = img_time;
+        return;
+    }
     Position odo = htwk::deltaOdoRelative(last_image_time, img_time);
     pos.add_relative(odo);
     if (abs(pos.x) > reshape_dist || abs(pos.y) > reshape_dist)

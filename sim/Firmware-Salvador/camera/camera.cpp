@@ -79,7 +79,7 @@ void htwk::Camera::publishFrame() {
     }
 
     std::shared_ptr<IMUJointState> imu_joint_states;
-#ifdef STUDIO_SIM_CAMERA
+#ifdef SIMULATION_MODE
     if (auto hist = imu_joint_history.get_nearest(img->timestamp_us)) {
         imu_joint_states = *hist;
     }
@@ -102,6 +102,8 @@ void htwk::Camera::publishFrame() {
         const char* env = std::getenv("HYWK_K1_LEG_HEIGHT");
         return (env && *env) ? std::strtof(env, nullptr) : 0.465f;
     }();
+#elif defined(SIMULATION_MODE)
+    constexpr float k1_leg_height = 0.556f;
 #else
     constexpr float k1_leg_height = 0.435f;
 #endif
@@ -119,9 +121,15 @@ void htwk::Camera::publishFrame() {
     last_cam_pose = cam_pose;
 #endif
     Image::BGR2YUV444(img->data_yuv.data(), img->data_bgra.data(), CAMERA_WIDTH*CAMERA_HEIGHT, 4);
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    if (last_image_time == 0) {
+        last_image_time = img->timestamp_us;
+    }
+#endif
     img->last_image_time = last_image_time;
     last_image_time = img->timestamp_us;
 
+#if !defined(SIMULATION_MODE) || defined(STUDIO_SIM_CAMERA)
     // decide if we want to log the image
     if (image_counter % 2 == 0) {
         img->log_image_ = true;
@@ -134,6 +142,7 @@ void htwk::Camera::publishFrame() {
     } else {
         img->log_depth_image_ = false;
     }
+#endif
 
     image_counter++;
     images.publish(img);

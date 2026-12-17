@@ -181,9 +181,18 @@ private:
     static constexpr float f = 0.5f;
     static constexpr float f_yaw = 0.5f;
     // correction factors
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    static constexpr float fp = 0.2f;
+    static constexpr float fp_yaw = 0.25f;
+#else
     static constexpr float fp = 0.1f;
     static constexpr float fp_yaw = 0.15f;
+#endif
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    int64_t last_image_time = 0;
+#else
     int64_t last_image_time = time_us();
+#endif
     int64_t last_side_switch = 0;
     int lost_frames = 0;
     int reloc_streak = 0;
@@ -194,5 +203,11 @@ private:
     htwk::Position init_candidate{};
     bool too_many_lines = false;
     bool good_projection = false;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    int init_candidate_count = 0;
+    bool has_init_candidate = false;
+    int64_t last_init_candidate_time = 0;
+    Hypothesis init_hyp_candidate;
+#endif
     PlayerIdx idx;
 };

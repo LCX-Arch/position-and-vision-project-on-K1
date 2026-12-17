@@ -42,7 +42,11 @@ private:
     bool running = false;
 
     CamPose last_cam_pose;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    int64_t last_image_time = 0;
+#else
     int64_t last_image_time = time_us();
+#endif
 
     int image_counter = 0;  // Counter for images, used for logging
 };

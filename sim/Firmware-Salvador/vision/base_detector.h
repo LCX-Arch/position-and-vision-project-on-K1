@@ -5,7 +5,7 @@
 #include <range_check.h>
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
-#else
+#elif defined(SIMDE_ENABLE_NATIVE_ALIASES)
 #include <simde/arm/neon.h>
 #endif
 

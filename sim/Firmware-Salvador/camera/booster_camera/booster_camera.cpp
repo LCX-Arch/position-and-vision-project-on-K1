@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -66,14 +67,21 @@ void Booster_Camera::rgb_thread_func() {
         if (!running)
             break;
 
-        booster_camera::ShmHeader* header = static_cast<booster_camera::ShmHeader*>(rgb_reader->ptr);
+#ifdef SIMULATION_MODE
+        while (sem_trywait(rgb_reader->sem) == 0) {
+        }
+#endif
+
+        booster_camera::ShmHeader* header =
+                static_cast<booster_camera::ShmHeader*>(rgb_reader->ptr);
         char* encoding_ptr = header->encoding;
         uint8_t* data_ptr = reinterpret_cast<uint8_t*>(encoding_ptr + header->encoding_len);
 
         {
             std::lock_guard<std::mutex> lock(mtx);
             latest_rgb_header = std::make_unique<booster_camera::ShmHeader>(*header);
-            latest_rgb_yuv = cv::Mat(header->height * 1.5, header->width, CV_8UC1, data_ptr).clone();
+            latest_rgb_yuv =
+                    cv::Mat(header->height * 1.5, header->width, CV_8UC1, data_ptr).clone();
             new_frame = true;
             cv.notify_one();
         }
@@ -86,7 +94,13 @@ void Booster_Camera::depth_thread_func() {
         if (!running)
             break;
 
-        booster_camera::ShmHeader* header = static_cast<booster_camera::ShmHeader*>(depth_reader->ptr);
+#ifdef SIMULATION_MODE
+        while (sem_trywait(depth_reader->sem) == 0) {
+        }
+#endif
+
+        booster_camera::ShmHeader* header =
+                static_cast<booster_camera::ShmHeader*>(depth_reader->ptr);
         char* encoding_ptr = header->encoding;
         uint8_t* data_ptr = reinterpret_cast<uint8_t*>(encoding_ptr + header->encoding_len);
 
@@ -117,7 +131,8 @@ void Booster_Camera::start_ros() {
     // Start the ROS2 to Shared Memory bridge
     LOG_F(INFO, "Starting Booster_Camera_shm_publisher bridge...");
     const char* bridge_cmd =
-            "cd /home/booster/etc/Booster_Camera_shm_publisher && ./start_shm_bridge.sh >/tmp/shm_bridge.log 2>&1 &";
+            "cd /home/booster/etc/Booster_Camera_shm_publisher && ./start_shm_bridge.sh "
+            ">/tmp/shm_bridge.log 2>&1 &";
 
     result = system(bridge_cmd);
 
@@ -129,7 +144,11 @@ void Booster_Camera::start_ros() {
 }
 
 void Booster_Camera::start() {
+#ifndef SIMULATION_MODE
     start_ros();
+#else
+    cv::setNumThreads(0);
+#endif
 
     // Wait for bridge to create shared memory segments (retry for up to 10 seconds)
     const int max_retries = 20;
@@ -139,17 +158,22 @@ void Booster_Camera::start() {
 
     while (retry_count < max_retries && !success) {
         try {
-            rgb_reader = std::make_unique<ShmReader>(booster_camera::RGB_SHM_NAME, booster_camera::RGB_SEM_NAME);
-            depth_reader = std::make_unique<ShmReader>(booster_camera::DEPTH_SHM_NAME, booster_camera::DEPTH_SEM_NAME);
+            rgb_reader = std::make_unique<ShmReader>(booster_camera::RGB_SHM_NAME,
+                                                     booster_camera::RGB_SEM_NAME);
+            depth_reader = std::make_unique<ShmReader>(booster_camera::DEPTH_SHM_NAME,
+                                                       booster_camera::DEPTH_SEM_NAME);
             LOG_F(INFO, "Booster_Camera camera connector started.");
             success = true;
         } catch (const std::runtime_error& e) {
             retry_count++;
             if (retry_count < max_retries) {
-                LOG_F(INFO, "Waiting for shared memory to be ready... (attempt %d/%d)", retry_count, max_retries);
-                usleep(retry_delay_ms * 1000); // Convert ms to microseconds
+                LOG_F(INFO, "Waiting for shared memory to be ready... (attempt %d/%d)", retry_count,
+                      max_retries);
+                usleep(retry_delay_ms * 1000);  // Convert ms to microseconds
             } else {
-                LOG_F(ERROR, "Failed to start Booster_Camera camera connector after %d attempts: %s", max_retries, e.what());
+                LOG_F(ERROR,
+                      "Failed to start Booster_Camera camera connector after %d attempts: %s",
+                      max_retries, e.what());
                 exit(EXIT_FAILURE);
             }
         }
@@ -186,18 +210,72 @@ void Booster_Camera::stop() {
 std::shared_ptr<Image> Booster_Camera::get_image() {
 
     std::unique_lock<std::mutex> lock(mtx);
-    // Frame matching logic
-    bool good = false;
+#ifdef SIMULATION_MODE
+    int mismatch_count = 0;
+    uint64_t matched_rgb_timestamp_ns = 0;
+    const auto wait_deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
     while (running) {
-        cv.wait(lock, [this] { return new_frame; });
+        if (!new_frame) {
+            if (!cv.wait_until(lock, wait_deadline, [this] { return new_frame || !running; })) {
+                if (latest_rgb_header && latest_depth_header && !latest_rgb_yuv.empty() &&
+                    !latest_depth.empty()) {
+                    matched_rgb_timestamp_ns =
+                            latest_rgb_header->timestamp_sec * 1'000'000'000ULL +
+                            latest_rgb_header->timestamp_nanosec;
+                    LOG_F(WARNING, "Camera depth sync timeout, using latest pair");
+                    break;
+                }
+                continue;
+            }
+        }
+        if (!running) {
+            return nullptr;
+        }
+        new_frame = false;
+        if (latest_rgb_header && latest_depth_header && !latest_rgb_yuv.empty() &&
+            !latest_depth.empty()) {
+            const uint64_t rgb_ns = latest_rgb_header->timestamp_sec * 1'000'000'000ULL +
+                                    latest_rgb_header->timestamp_nanosec;
+            const uint64_t depth_ns = latest_depth_header->timestamp_sec * 1'000'000'000ULL +
+                                      latest_depth_header->timestamp_nanosec;
+            const uint64_t diff_ns = rgb_ns > depth_ns ? rgb_ns - depth_ns : depth_ns - rgb_ns;
+            constexpr uint64_t max_timestamp_diff_ns = 500'000'000ULL;
+            if (rgb_ns == last_published_rgb_timestamp_ns &&
+                diff_ns <= max_timestamp_diff_ns) {
+                continue;
+            }
+            if (diff_ns <= max_timestamp_diff_ns) {
+                matched_rgb_timestamp_ns = rgb_ns;
+                break;
+            }
+            if (std::chrono::steady_clock::now() >= wait_deadline) {
+                matched_rgb_timestamp_ns = rgb_ns;
+                LOG_F(WARNING, "Camera depth sync timeout, using latest pair");
+                break;
+            }
+            if (++mismatch_count % 30 == 0) {
+                LOG_F(WARNING, "Camera timestamp mismatch: rgb_ns=%llu depth_ns=%llu diff_ms=%.1f",
+                      static_cast<unsigned long long>(rgb_ns),
+                      static_cast<unsigned long long>(depth_ns), diff_ns / 1'000'000.0);
+            }
+        }
+    }
+    last_published_rgb_timestamp_ns = matched_rgb_timestamp_ns;
+#else
+    while (running) {
+        cv.wait(lock, [this] { return new_frame || !running; });
+        if (!running) {
+            return nullptr;
+        }
         new_frame = false;
         if (latest_rgb_header && latest_depth_header &&
-             latest_rgb_header->timestamp_sec == latest_depth_header->timestamp_sec &&
-             latest_rgb_header->timestamp_nanosec == latest_depth_header->timestamp_nanosec) {
-            good = true;
+            latest_rgb_header->timestamp_sec == latest_depth_header->timestamp_sec &&
+            latest_rgb_header->timestamp_nanosec == latest_depth_header->timestamp_nanosec) {
             break;
         }
     }
+#endif
 
     // At this point, we have a matching pair
     cv::Mat bgr;
@@ -205,15 +283,19 @@ std::shared_ptr<Image> Booster_Camera::get_image() {
 
     auto image = std::make_shared<Image>();
 
-    // Set timestamp
-    image->timestamp_us =
-            latest_rgb_header->timestamp_sec * 1000000 + latest_rgb_header->timestamp_nanosec / 1000;
+    image->timestamp_us = latest_rgb_header->timestamp_sec * 1000000 +
+                          latest_rgb_header->timestamp_nanosec / 1000;
     image->timestamp_camera = 0;
     image->last_image_time = image->timestamp_us;
     image->frame_id = frame_counter++;
 
+#ifdef SIMULATION_MODE
+    image->fx = 276.019f;
+    image->fy = 404.062f;
+#else
     image->fx = 206;
     image->fy = 206;
+#endif
     image->cx = 272;
     image->cy = 224;
 
@@ -224,28 +306,35 @@ std::shared_ptr<Image> Booster_Camera::get_image() {
         std::memcpy(image->data_bgra.data(), bgra.data, Image::BGRA_SIZE);
 
         // Convert BGRA to YUV444
-        Image::BGR2YUV444(image->data_yuv.data(), image->data_bgra.data(), Image::WIDTH * Image::HEIGHT, 4);
+        Image::BGR2YUV444(image->data_yuv.data(), image->data_bgra.data(),
+                          Image::WIDTH * Image::HEIGHT, 4);
     } else {
-        LOG_F(WARNING, "RGB image size mismatch: got %dx%d, expected %dx%d", bgr.cols, bgr.rows, Image::WIDTH,
-              Image::HEIGHT);
+        LOG_F(WARNING, "RGB image size mismatch: got %dx%d, expected %dx%d", bgr.cols, bgr.rows,
+              Image::WIDTH, Image::HEIGHT);
     }
 
     // Store depth data
     image->depth_width = latest_depth.cols;
     image->depth_height = latest_depth.rows;
     image->depth_data.resize(latest_depth.cols * latest_depth.rows);
-    std::memcpy(image->depth_data.data(), latest_depth.data, latest_depth.cols * latest_depth.rows * sizeof(uint16_t));
+    std::memcpy(image->depth_data.data(), latest_depth.data,
+                latest_depth.cols * latest_depth.rows * sizeof(uint16_t));
 
     // Convert depth to meters (assuming input is in millimeters)
     if (latest_depth.cols == Image::DEPTH_WIDTH && latest_depth.rows == Image::DEPTH_HEIGHT) {
+#ifdef SIMULATION_MODE
+        constexpr float depth_scale = Image::DEPTH_SCALE * 1.072f;
+#else
+        constexpr float depth_scale = Image::DEPTH_SCALE;
+#endif
         const uint16_t* depth_ptr = reinterpret_cast<const uint16_t*>(latest_depth.data);
         for (int i = 0; i < Image::DEPTH_SIZE; i++) {
             image->data_depth_scaled[i] = depth_ptr[i];
-            image->data_depth_m[i] = depth_ptr[i] * Image::DEPTH_SCALE;
+            image->data_depth_m[i] = depth_ptr[i] * depth_scale;
         }
     } else {
-        LOG_F(WARNING, "Depth image size mismatch: got %dx%d, expected %dx%d", latest_depth.cols, latest_depth.rows,
-              Image::DEPTH_WIDTH, Image::DEPTH_HEIGHT);
+        LOG_F(WARNING, "Depth image size mismatch: got %dx%d, expected %dx%d", latest_depth.cols,
+              latest_depth.rows, Image::DEPTH_WIDTH, Image::DEPTH_HEIGHT);
     }
 
     new_frame = false;

@@ -59,9 +59,9 @@ private:
     int next_id = 0;
     std::map<std::pair<int, int>, float /*mergeability*/> mergeable;
     bool last_ready_for_action = false;
-    int64_t lastCamTime = time_us();
-    int64_t fallenTime = time_us();
-    const int64_t startMTT = time_us();
+    int64_t lastCamTime = 0;
+    int64_t fallenTime = 0;
+    int64_t startMTT = 0;
 
     htwk::ChannelSubscriber<std::shared_ptr<Image>> image_subscriber = images.create_subscriber();
 };

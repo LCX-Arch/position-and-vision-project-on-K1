@@ -81,7 +81,11 @@ YawPitch HeadControl::proceed(const MotionCommand& motion_command) {
 #else
     float pitch_offset = 14_deg;
     float cam_height = 0.9;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    float fps = 400;
+#else
     float fps = 200;
+#endif
 #endif
     GCState gc_state = gc_state_sub.latest();
     bool may_move = true;
@@ -97,7 +101,11 @@ YawPitch HeadControl::proceed(const MotionCommand& motion_command) {
     int64_t time = time_us();
     if (cur_focus == HeadFocus::NOTHING)
         cur_focus = loc_position.quality > 0.7f ? HeadFocus::BALL : HeadFocus::LOC;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    time_step += (time - last_time) / 1'000'000.f * 0.4f;
+#else
     time_step += (time - last_time) / 1'000'000.f;
+#endif
 
     std::optional<float> cur_imu_yaw;
 #ifdef ROBOT_MODEL_K1
@@ -236,6 +244,9 @@ YawPitch HeadControl::proceed(const MotionCommand& motion_command) {
     } else {
         head_pos = {0, 0};
     }
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+    head_pos.pitch = clamp(head_pos.pitch, 20_deg, 48_deg);
+#endif
     last_focus = cur_focus;
     last_time = time;
     return head_pos;

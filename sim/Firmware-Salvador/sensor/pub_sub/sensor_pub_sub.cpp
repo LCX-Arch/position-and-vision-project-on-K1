@@ -53,46 +53,41 @@ Position deltaOdoRelativeWorld(int64_t from_time_us, int64_t to_time_us) {
 }
 
 Position deltaOdoRelativeFrame(int64_t from_time_us, int64_t to_time_us) {
-    // Guard against inverted intervals.  `to_time_us < from_time_us` used to
-    // run the loop below past end() (UB, observed as a spun-up vision thread in
-    // the simulation).
     if (from_time_us >= to_time_us) {
         return Position{0, 0, 0};
     }
     std::map<int64_t, Odometer> all_odometer = odometer_history.get_all();
-    auto it_first = all_odometer.lower_bound(from_time_us);
-    auto it_last = all_odometer.lower_bound(to_time_us);
-    Position odo;
     if (all_odometer.empty()) {
         LOG_S(ERROR) << "Odometerstore is empty.";
         return Position{0, 0, 0};
     }
+    auto it_first = all_odometer.upper_bound(from_time_us);
+    auto it_last = all_odometer.upper_bound(to_time_us);
+    Position odo;
     if (it_first == all_odometer.end()) {
         static int64_t last_young_log_us = 0;
         if (from_time_us - last_young_log_us > 1'000'000) {
             last_young_log_us = from_time_us;
-            LOG_S(ERROR) << "Odometerstore to young. Could not find odometer entries for timestamps: from " << from_time_us
-                         << " to " << to_time_us << " size of all_odometer: " << all_odometer.size();
-
+            LOG_S(ERROR) << "Odometerstore too young. Could not find odometer entries for timestamps: from "
+                         << from_time_us << " to " << to_time_us
+                         << " size of all_odometer: " << all_odometer.size();
             LOG_S(ERROR) << "Lowest key in all_odometer: " << all_odometer.begin()->first
                          << ", highest key in all_odometer: " << all_odometer.rbegin()->first;
         }
-
         return Position{0, 0, 0};
     }
-    
-    if (!all_odometer.empty() && from_time_us < all_odometer.begin()->first) {
-        LOG_S(ERROR) << "Requested from_time_us " << from_time_us 
-                     << " is older than oldest available odometer entry at " << all_odometer.begin()->first
-                     << " (entries are too young)";
-
+    if (from_time_us < all_odometer.begin()->first) {
+        static int64_t last_old_log_us = 0;
+        if (from_time_us - last_old_log_us > 1'000'000) {
+            last_old_log_us = from_time_us;
+            LOG_S(ERROR) << "Requested from_time_us " << from_time_us
+                         << " is older than oldest available odometer entry at "
+                         << all_odometer.begin()->first << " (entries are too young)";
+        }
     }
-
     int64_t iterations = 0;
     for (auto it = it_first; it != it_last; ++it) {
         odo.add_relative(Position{it->second.x, it->second.y, it->second.theta});
-        // The map is capped at ~2000 entries; anything beyond that means the
-        // interval is bogus.  Bail out instead of spinning.
         if (++iterations > 100000) {
             LOG_S(ERROR) << "deltaOdoRelativeFrame bailing out after " << iterations
                          << " entries (from " << from_time_us << " to " << to_time_us << ")";

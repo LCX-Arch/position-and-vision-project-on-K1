@@ -55,15 +55,17 @@ void OdometerProcessor::proceed() {
         last_yaw_init = true;
     }
 
-#ifdef STUDIO_SIM_CAMERA
+#if defined(SIMULATION_MODE) || defined(STUDIO_SIM_CAMERA)
     // Single-writer path: compute yaw_diff here so we never collide on the same
     // microsecond key in odometer_history with Sensor::odoHandler_from_imu.
     float yaw_diff = calculateYawDiff(imu_joint_states->imu.rpy[2]);
     last_yaw = imu_joint_states->imu.rpy[2];
-    processMotionCommand(motion_command, yaw_diff, actual_dt);
 #else
-    processMotionCommand(motion_command, 0, actual_dt);
+    float yaw_diff = 0.f;
 #endif
+    int64_t sample_time_us = time_us();
+
+    processMotionCommand(motion_command, yaw_diff, actual_dt, sample_time_us);
 }
 
 float OdometerProcessor::calculateYawDiff(float current_yaw) {
@@ -80,7 +82,8 @@ float OdometerProcessor::calculateYawDiff(float current_yaw) {
     return yaw_diff;
 }
 
-void OdometerProcessor::processMotionCommand(MotionCommand mc, float yaw_diff, float actual_dt) {
+void OdometerProcessor::processMotionCommand(MotionCommand mc, float yaw_diff, float actual_dt,
+                                              int64_t sample_time_us) {
 #ifdef STUDIO_SIM_CAMERA
     static const float vx_scale = env_or_default("HYWK_ODO_VX_SCALE", 1.5f);
     static const float vy_scale = env_or_default("HYWK_ODO_VY_SCALE", 1.0f);
@@ -99,6 +102,11 @@ void OdometerProcessor::processMotionCommand(MotionCommand mc, float yaw_diff, f
 
     if (mc.type == MotionCommand::Type::WALK) {
         auto wr = mc.walk_request;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        constexpr float sim_linear_scale = 0.6f;
+        wr.dx *= sim_linear_scale;
+        wr.dy *= sim_linear_scale;
+#endif
 
         // Apply speed limits to target velocities: max 1.5 m/s for x, max 1.2 m/s for y
         float target_vx = std::clamp(wr.dx * vx_scale, -1.5f, 1.5f);
@@ -130,17 +138,29 @@ void OdometerProcessor::processMotionCommand(MotionCommand mc, float yaw_diff, f
         float dx = current_vx * actual_dt;
         float dy = current_vy * actual_dt;
 
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        if (odometer_history.size() > 5000) {
+            odometer_history.clear_last_n(500);
+        }
+#else
         if (odometer_history.size() > 2000) {
             odometer_history.clear_last_n(100);
         }
-        odometer_history.put(time_us(), Odometer{dx, dy, yaw_diff});
+#endif
+        odometer_history.put(sample_time_us, Odometer{dx, dy, yaw_diff});
     } else {
         current_vx = 0.0f;
         current_vy = 0.0f;
+#if defined(SIMULATION_MODE) && !defined(STUDIO_SIM_CAMERA)
+        if (odometer_history.size() > 5000) {
+            odometer_history.clear_last_n(500);
+        }
+#else
         if (odometer_history.size() > 2000) {
             odometer_history.clear_last_n(100);
         }
-        odometer_history.put(time_us(), Odometer{0.f, 0.f, yaw_diff});
+#endif
+        odometer_history.put(sample_time_us, Odometer{0.f, 0.f, yaw_diff});
     }
 }
 

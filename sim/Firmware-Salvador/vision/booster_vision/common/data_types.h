@@ -9,6 +9,7 @@ namespace booster_vision {
 
 struct DetectionRes {
     cv::Rect bbox;
+    cv::Point2f center{-1.f, -1.f};
     int class_id;
     std::string class_name;
     float confidence;

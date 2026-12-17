@@ -2,11 +2,18 @@ cmake_minimum_required(VERSION 3.22)
 
 project(motion_connector)
 
+if (ROBOT_MODEL STREQUAL "k1")
+  set(MOTION_CONNECTOR_SOURCES motion_connector_k1.cpp)
+elseif(ROBOT_MODEL STREQUAL "t1")
+  set(MOTION_CONNECTOR_SOURCES motion_connector_t1.cpp)
+else()
+  message(FATAL_ERROR "Unsupported robot model: ${ROBOT_MODEL}")
+endif()
+
 add_library(motion_connector
     motion_connector_t1.h
-    motion_connector_t1.cpp
     motion_connector_k1.h
-    motion_connector_k1.cpp
+    ${MOTION_CONNECTOR_SOURCES}
 )
 target_include_directories(motion_connector
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
